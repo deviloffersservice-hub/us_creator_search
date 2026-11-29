@@ -40,15 +40,21 @@ V2_QUALIFIED_HEADERS = QUALIFIED_HEADERS + ["Found Via"]
 K_CANDIDATE, K_SEED, K_KNOWN, K_OTHER = 0, 1, 2, 3
 
 
-def rank(kind: int, fresh: bool, too_old: bool = False) -> int | None:
+def rank(kind: int, fresh: bool, too_old: bool = False, too_new: bool = False) -> int | None:
     """Fetch order within a lane (lower first); None = not worth fetching.
-    too_old: older than the newest-post limit, so its author can't qualify from this post."""
+    too_old: older than the newest-post limit, so its author can't qualify from this post.
+    too_new: younger than RELATED_AFTER_DAYS, so LinkedIn shows no related posts on it yet."""
     if kind == K_CANDIDATE and too_old:
         return None
     if kind in (K_CANDIDATE, K_SEED):
         return 0 if fresh else (1 if kind == K_CANDIDATE else 3)
     if kind == K_KNOWN:
-        return 2 if fresh else 4
+        # A known author's post is only read for its related posts: a brand-new one has none, so
+        # it waits behind everything else (once candidates ran out, thousands of these filled whole
+        # India runs with dead-end pages).
+        return 5 if too_new else (2 if fresh else 4)
+    if too_new:
+        return None  # K_OTHER is only read for related posts too
     return 3 if fresh else None  # K_OTHER: old non-US/company pages lead nowhere
 
 
@@ -77,8 +83,10 @@ class Lane:
             return False
         aid = int(activity_id_from_url(url) or 0)
         posted = activity_time(aid) if aid else None
+        too_new = bool(posted) and (self.now - posted).total_seconds() < config.RELATED_AFTER_DAYS * 86400
         r = rank(kind, rules.recent(posted, self.now),
-                 bool(posted) and not rules.recent(posted, self.now, days=v1config.MAX_SEEN_POST_AGE_DAYS))
+                 bool(posted) and not rules.recent(posted, self.now, days=v1config.MAX_SEEN_POST_AGE_DAYS),
+                 too_new)
         if r is not None and likely:
             r -= 1
         if r is None or (url in self.entry and self.entry[url][0] <= r):

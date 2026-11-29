@@ -44,6 +44,20 @@ def test_lane_leftovers_are_best_first_not_alphabetical():
     assert lane.leftovers()[0][5] == "Sales"  # niche is kept with the queued post
 
 
+def test_brand_new_known_posts_wait_behind_older_ones():
+    """LinkedIn shows no related posts on a post under RELATED_AFTER_DAYS old, and a known author's
+    post is only read for those, so such posts go last (and out-of-market ones not at all)."""
+    lane = discover.Lane(None, float("inf"), NOW)
+    lane.push(_post("new-known", 1), discover.K_KNOWN)
+    lane.push(_post("old-known", 40), discover.K_KNOWN)
+    lane.push(_post("week-known", 7), discover.K_KNOWN)
+    lane.push(_post("old-seed", 40), discover.K_SEED)
+    assert not lane.push(_post("new-other", 1), discover.K_OTHER)
+    assert lane.push(_post("week-other", 7), discover.K_OTHER)
+    left = [slug_from_post_url(item[3]) for item in lane.leftovers()]
+    assert left == ["week-known", "week-other", "old-seed", "old-known", "new-known"]
+
+
 def test_search_plan_round_robin():
     plan = discover.search_plan(["HR & People Ops", "Legal"])
     niches_in_order = [n for _, n in plan]
