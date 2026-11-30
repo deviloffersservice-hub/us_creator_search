@@ -344,3 +344,56 @@ def test_age_bucket_follows_the_market_limits(monkeypatch):
     assert discover.age_bucket(NOW - timedelta(days=3), NOW) == "0-14 days"
     assert discover.age_bucket(NOW - timedelta(days=15), NOW) == "15-90 days"
     assert discover.age_bucket(NOW - timedelta(days=91), NOW) == "older"
+
+
+def test_crawl_only_posts_without_related_posts_are_not_read_again(tmp_path, monkeypatch):
+    """A known creator's post (old enough to show related posts) that shows none is a dead end:
+    the next run skips it instead of spending a page on it again. New people's posts are still read."""
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path)
+    now = datetime.now(timezone.utc)
+
+    def post(slug, days_ago):
+        aid = int((now - timedelta(days=days_ago)).timestamp() * 1000) << 22
+        url = f"https://www.linkedin.com/posts/{slug}_x-activity-{aid}-ab"
+        return PostPage(url=url, author=Author(slug, slug, "in", "www", 20000), published=now - timedelta(days=days_ago),
+                        total_posts=1, text="")
+
+    known, young = post("known-creator", 6), post("known-young", 1)
+    pages = {p.url: p for p in (known, young)}
+    seen = []
+
+    class FakeFetcher:
+        def post(self, url):
+            seen.append(url)
+            return pages[url]
+
+    st = State()
+    st.queue = [[known.url, discover.K_KNOWN, "", 0], [young.url, discover.K_KNOWN, "", 0]]
+    st.save()
+    monkeypatch.setattr(discover, "Fetcher", FakeFetcher)
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "company_page", lambda *a, **k: ([], []))
+    monkeypatch.setattr(discover, "load_seed_file", lambda: [])
+    monkeypatch.setattr(config, "COMPANY_EVERY", 10**6)
+    discover.run(target=5, max_pages=10, use_sheet=False, use_search=False)
+    assert sorted(seen) == sorted(pages)
+    st = State.load()
+    assert list(st.dead) == [known.url]  # the young one waits in `later` instead
+    assert list(st.later) == [young.url]
+
+    st.queue = [[known.url, discover.K_KNOWN, "", 0]]
+    st.save()
+    seen.clear()
+    discover.run(target=5, max_pages=10, use_sheet=False, use_search=False)
+    assert seen == []
+    lane = discover.Lane(None, float("inf"), NOW, dead={known.url: 1})
+    assert not lane.push(known.url, discover.K_KNOWN)
+    assert lane.push(known.url, discover.K_CANDIDATE)
+
+
+def test_dead_posts_expire_and_are_capped(monkeypatch):
+    monkeypatch.setattr(config, "DEAD_MAX", 2)
+    now = time.time()
+    st = State({"dead": {"a": int(now - 15 * 86400), "b": int(now - 3), "c": int(now - 2), "d": int(now - 1)}})
+    st.prune(now)
+    assert sorted(st.dead) == ["c", "d"]

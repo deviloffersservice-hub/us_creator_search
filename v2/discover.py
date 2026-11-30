@@ -59,9 +59,11 @@ def rank(kind: int, fresh: bool, too_old: bool = False, too_new: bool = False) -
 
 
 class Lane:
-    def __init__(self, niche: str | None, budget: float, now: datetime, visited: set[str] | None = None):
+    def __init__(self, niche: str | None, budget: float, now: datetime, visited: set[str] | None = None,
+                 dead: dict[str, int] | None = None):
         self.niche = niche
         self.visited = visited if visited is not None else set()  # shared by all lanes in a run
+        self.dead = dead if dead is not None else {}  # crawl-only posts that showed no related posts lately
         self.budget = budget
         self.now = now
         self.used = 0
@@ -79,7 +81,7 @@ class Lane:
              likely: bool = False) -> bool:
         """likely: the related-post card already showed a follower count in range, so fetch it first."""
         url = canonical_post_url(url)
-        if url in self.visited:
+        if url in self.visited or (kind in (K_KNOWN, K_OTHER) and url in self.dead):
             return False
         aid = int(activity_id_from_url(url) or 0)
         posted = activity_time(aid) if aid else None
@@ -250,8 +252,8 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     log.info("niche lanes this run: %s", ", ".join(lane_niches))
     lane_budget = max_pages * config.LANE_SHARE / max(len(lane_niches), 1)
     visited: set[str] = set()
-    lanes = {n: Lane(n, lane_budget, now, visited) for n in lane_niches}
-    general = Lane(None, float("inf"), now, visited)
+    lanes = {n: Lane(n, lane_budget, now, visited, st.dead) for n in lane_niches}
+    general = Lane(None, float("inf"), now, visited, st.dead)
     fetcher = Fetcher()
 
     # Seeds: fresh niche posts from search first, then topic pages (older ones only if a lane is short).
@@ -313,6 +315,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     for key, lane in [*lanes.items(), ("", general)]:
         for slug in st.companies.get(key, []) + (phrases.COMPANIES.get(key, []) if key else []):
             lane.add_company(slug, st.companies_done, tnow)
+    log.info("%d posts read lately showed no related posts; not reading them again yet", len(st.dead))
     for lane in [*lanes.values(), general]:
         log.info("lane %s: %d posts and %d company pages to start from", lane.niche or "general",
                  len(lane.entry), len(lane.companies))
@@ -416,6 +419,8 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
                 and (now - page.published).total_seconds() < config.RELATED_AFTER_DAYS * 86400):
             st.later[url] = [int((page.published + timedelta(days=config.RELATED_AFTER_DAYS)).timestamp()),
                              lane.niche or ""]
+        elif not page.related:
+            st.dead[url] = int(time.time())  # a dead end: don't spend a page on it again soon
 
         follow = lane if lane.niche and depth < config.LANE_DEPTH else general
         for r in page.related:

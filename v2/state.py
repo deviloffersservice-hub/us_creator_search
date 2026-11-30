@@ -5,6 +5,7 @@
   snapshots: slug -> page data from discovery, so verify needn't re-download it within the hour
   runs:      recent run metrics (for the Run Log and alerts)
   later:     url -> [epoch, niche]  posts too new to show related posts, to read again from epoch on
+  dead:      url -> epoch           crawl-only posts that showed no related posts (see DEAD_POST_DAYS)
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ class State:
         self.companies_done: dict[str, int] = data.get("companies_done", {})  # slug -> when its page was read
         self.phrases: dict[str, list[int]] = data.get("phrases", {})  # search phrase -> [times asked, times answered]
         self.later: dict[str, list] = data.get("later", {})
+        self.dead: dict[str, int] = data.get("dead", {})
         self.migrated: str = data.get("migrated", "")  # "<from sheet>-><to sheet>" once v2.migrate has copied rows
         self.current: dict = {}  # metrics for this run, filled in by each step
 
@@ -61,7 +63,8 @@ class State:
                        "runs": self.runs[-200:], "current": self.current,
                        "companies": {k: v[:300] for k, v in self.companies.items()},
                        "companies_done": self.companies_done, "migrated": self.migrated,
-                       "phrases": self.phrases, "later": self.later}, f, separators=(",", ":"))
+                       "phrases": self.phrases, "later": self.later,
+                       "dead": self.dead}, f, separators=(",", ":"))
         tmp.replace(self.path)
 
     # --- people already checked -------------------------------------------------------------
@@ -90,5 +93,8 @@ class State:
         # Re-read posts for up to 10 days after they're due; keep the soonest LATER_MAX.
         later = sorted((e[0], u, e) for u, e in self.later.items() if now - e[0] <= 10 * 86400)
         self.later = {u: e for _, u, e in later[: config.LATER_MAX]}
+        dead = sorted(((t, u) for u, t in self.dead.items() if now - t <= config.DEAD_POST_DAYS * 86400),
+                      reverse=True)
+        self.dead = {u: t for t, u in dead[: config.DEAD_MAX]}
         keep = config.SNAPSHOT_MINUTES * 60 * 3
         self.snapshots = {s: v for s, v in self.snapshots.items() if now - v.get("t", 0) <= keep}

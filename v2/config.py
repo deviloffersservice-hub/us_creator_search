@@ -42,6 +42,10 @@ QUEUE_MAX = _int("V2_QUEUE_MAX", 20000)
 # market is read again in a later run, once it is this old, so its related posts aren't lost.
 RELATED_AFTER_DAYS = _float("V2_RELATED_AFTER_DAYS", 3.5)
 LATER_MAX = _int("V2_LATER_MAX", 3000)
+# Posts read only for their related posts (by known creators, abroad or companies) that showed none
+# are not read again for this long: India runs re-read the same ~850 such posts every hour.
+DEAD_POST_DAYS = _int("V2_DEAD_POST_DAYS", 14)
+DEAD_MAX = _int("V2_DEAD_MAX", 60000)
 SNAPSHOT_MINUTES = _int("V2_SNAPSHOT_MINUTES", 60)  # verify reuses page data this fresh
 
 # Watching: check often while new (prolific people post daily), then every few hours.
