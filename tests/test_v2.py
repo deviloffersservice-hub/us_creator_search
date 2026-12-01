@@ -278,6 +278,63 @@ def test_posts_of_known_creators_are_crawled_last(tmp_path, monkeypatch):
     assert fetched == [fresh]
 
 
+def test_people_matching_a_sheet_row_by_name_are_remembered(tmp_path, monkeypatch):
+    """A new-looking person whose name is already in a sheet is skipped before the fetch next run,
+    instead of costing a page every run (India runs spent ~300 pages an hour on them)."""
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path)
+    now = datetime.now(timezone.utc)
+    aid = int((now - timedelta(days=5)).timestamp() * 1000) << 22
+    url = f"https://www.linkedin.com/posts/rahul-sharma-42_x-activity-{aid}-ab"
+    page = PostPage(url=url, author=Author("Rahul Sharma", "rahul-sharma-42", "in", "www", 9000),
+                    published=now - timedelta(days=5), total_posts=10, text="")
+    fetched = []
+
+    class FakeTab:
+        def rows(self):
+            return []
+
+        def append(self, rows):
+            pass
+
+        def flush(self):
+            pass
+
+    class FakeSheet:
+        def __init__(self, sheet_id):
+            pass
+
+        def tab(self, *a, **k):
+            return FakeTab()
+
+        def known_creators(self, name_prefix=""):
+            return {"rahul-sharma-7"}, {"rahulsharma"}, []
+
+    class FakeFetcher:
+        def post(self, u):
+            fetched.append(u)
+            return page
+
+    monkeypatch.setattr(discover, "Sheet", FakeSheet)
+    monkeypatch.setattr(discover, "Fetcher", FakeFetcher)
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "company_page", lambda *a, **k: ([], []))
+    monkeypatch.setattr(discover, "load_seed_file", lambda: [])
+    monkeypatch.setattr(config, "COMPANY_EVERY", 10**6)
+    st = State()
+    st.queue = [[url, discover.K_CANDIDATE, "", 0]]
+    st.save()
+    discover.run(target=5, max_pages=5, use_sheet=True, use_search=False)
+    assert fetched == [url]
+    st = State.load()
+    assert st.skip("rahul-sharma-42")
+    st.queue = [[url, discover.K_CANDIDATE, "", 0]]
+    st.dead.pop(url, None)
+    st.save()
+    fetched.clear()
+    discover.run(target=5, max_pages=5, use_sheet=True, use_search=False)
+    assert url not in fetched
+
+
 def test_audit_finds_duplicates_rule_breakers_and_stuck_rows():
     from v2 import audit
     now = datetime.now(timezone.utc)

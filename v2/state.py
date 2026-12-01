@@ -18,7 +18,7 @@ from . import config
 
 log = logging.getLogger(__name__)
 
-REJECTED = {"small", "big", "nonus", "company", "stale"}
+REJECTED = {"small", "big", "nonus", "company", "stale", "known"}
 
 
 class State:

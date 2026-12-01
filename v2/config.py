@@ -36,7 +36,7 @@ COMPANY_EVERY = _int("V2_COMPANY_EVERY", 5)  # every Nth page is a company page 
 COMPANY_REVISIT_HOURS = _int("V2_COMPANY_REVISIT_HOURS", 24)
 
 # Memory of people already checked: skip re-fetching them for a while.
-SEEN_TTL_DAYS = {"small": 30, "big": 60, "nonus": 120, "company": 120, "stale": 7, "added": 3650}
+SEEN_TTL_DAYS = {"small": 30, "big": 60, "nonus": 120, "company": 120, "stale": 7, "added": 3650, "known": 30}
 QUEUE_MAX = _int("V2_QUEUE_MAX", 20000)
 # LinkedIn shows no related posts on a post under about 3 days old. Such a post by someone in the
 # market is read again in a later run, once it is this old, so its related posts aren't lost.

@@ -472,7 +472,10 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             card_checks["card within 10% of page" if abs(card_followers[a.slug] - a.followers) <= 0.1 * a.followers
                         else "card differs"] += 1
         if a.slug in known_slugs or normalize_name(a.name) in known_names:
-            outcome("already in a sheet")
+            # Name-only matches (another profile with the same name) aren't caught before the fetch:
+            # remember them, or the same people take ~300 pages of every India run.
+            outcome("already in a sheet" if a.slug in known_slugs else "same name in a sheet")
+            st.remember(a.slug, "known", a.followers)
             continue
         status = rejection_status(page)
         if status or a.followers is None:
