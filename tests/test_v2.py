@@ -454,3 +454,11 @@ def test_dead_posts_expire_and_are_capped(monkeypatch):
     st = State({"dead": {"a": int(now - 15 * 86400), "b": int(now - 3), "c": int(now - 2), "d": int(now - 1)}})
     st.prune(now)
     assert sorted(st.dead) == ["c", "d"]
+
+
+def test_verify_time_budget_skips_only_watching_rows():
+    from v2 import verify
+    limit = config.VERIFY_MAX_MINUTES * 60
+    assert not verify.out_of_time(1000.0, False, now=1000.0 + limit - 1)
+    assert verify.out_of_time(1000.0, False, now=1000.0 + limit + 1)
+    assert not verify.out_of_time(1000.0, True, now=1000.0 + limit * 10)

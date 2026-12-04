@@ -53,6 +53,9 @@ WATCH_FAST_HOURS = _int("V2_WATCH_FAST_HOURS", 2)
 WATCH_FAST_FOR_HOURS = _int("V2_WATCH_FAST_FOR_HOURS", 48)
 WATCH_SLOW_HOURS = _int("V2_WATCH_SLOW_HOURS", 4)
 WATCH_MAX = _int("V2_WATCH_MAX", 450)  # Watching rows due for a re-check, per run
+# Verify stops re-checking Watching rows after this long (Pending rows come first and are always done),
+# so a run stays inside its hour when LinkedIn is slow; the rest wait for the next run, oldest first.
+VERIFY_MAX_MINUTES = _float("V2_VERIFY_MAX_MINUTES", 15)
 
 RECHECK_PER_RUN = _int("V2_RECHECK_PER_RUN", 150)
 ALERT_AFTER_EMPTY_RUNS = _int("V2_ALERT_AFTER_EMPTY_RUNS", 3)

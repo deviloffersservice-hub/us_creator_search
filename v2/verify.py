@@ -49,6 +49,11 @@ def page_from_snapshot(snap: dict) -> PostPage:
                     total_posts=snap.get("total_posts"), text="")
 
 
+def out_of_time(started: float, is_pending: bool, now: float | None = None) -> bool:
+    """True once verify has used its time budget; Pending rows are always checked."""
+    return not is_pending and (now or time.time()) - started > config.VERIFY_MAX_MINUTES * 60
+
+
 def run() -> int:
     st = State.load()
     started = time.time()
@@ -69,6 +74,9 @@ def run() -> int:
         slug = normalize_slug(m.group(1)) if m else None
         snap = st.snapshots.get(slug or "")
         is_pending = row.get("Status", "").strip() in ("", "Pending")
+        if out_of_time(started, is_pending):
+            log.info("time budget used; %d Watching rows left for the next run", len(todo) - i + 1)
+            break
         try:
             if is_pending and snap and time.time() - snap.get("t", 0) <= config.SNAPSHOT_MINUTES * 60:
                 page = page_from_snapshot(snap)
