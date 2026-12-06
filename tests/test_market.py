@@ -109,3 +109,30 @@ def test_recheck_keeps_a_long_run_of_real_moves_to_mixed_countries(india, monkey
     countries = ["www", "fr", "it", "www", "ae", "uk", "www", "sg", "ca", "www", "au", "in"]
     got = _recheck(monkeypatch, countries)
     assert [got[r] for r in range(2, 13)] == ["Moved outside India"] * 11 and got[13] == "Inactive"
+
+
+def test_recheck_keeps_the_status_when_a_page_did_not_load(india, monkeypatch):
+    # 5 Dec 2026: rate-limited pages were noted as "latest known post is no longer public".
+    import recheck
+    from creator_search.linkedin import NotFound, Unavailable
+
+    tab = _QualTab(40)
+
+    class _Fetcher:
+        def post(self, url):
+            n = int(url.rsplit("/", 1)[1])
+            if n == 0:
+                raise NotFound(url)
+            if n == 1 or n >= 5:
+                raise Unavailable(url)
+            return _page("in", 20_000)
+
+    monkeypatch.setattr(recheck, "Sheet", lambda: type("S", (), {"qualified": lambda self: tab})())
+    monkeypatch.setattr(recheck, "Fetcher", _Fetcher)
+    monkeypatch.setattr(recheck.config, "RECHECK_MAX_GIVE_UPS", 4)
+    assert recheck.run(40) == 0
+    assert sorted(tab.written) == list(range(2, 10))  # stopped at the 4th page that did not load
+    failed = [tab.written[r] for r in (3, 7, 8, 9)]  # only stamped: status unchanged, retried later
+    assert all("Status" not in v and v["Notes"] == "page did not load; not checked" for v in failed)
+    assert tab.written[4]["Status"] == "Inactive"
+    assert tab.written[2]["Notes"] == "latest known post is no longer public"

@@ -16,7 +16,7 @@ import sys
 from datetime import datetime, timezone
 
 from creator_search import config, niches, rules
-from creator_search.linkedin import Blocked, Fetcher, NotFound, to_int
+from creator_search.linkedin import Blocked, Fetcher, NotFound, Unavailable, to_int
 from creator_search.sheets import Sheet, fmt_date, fmt_time, now_ist, parse_time
 
 log = logging.getLogger("recheck")
@@ -40,6 +40,7 @@ def run(limit: int) -> int:
     fetcher = Fetcher()
     tally: dict[str, int] = {}
     blocked = False
+    gave_up = 0
     held: list[tuple[int, str, dict, str]] = []  # a run of "moved" rows, written once it looks real
     held_countries: set[str] = set()
 
@@ -60,6 +61,18 @@ def run(limit: int) -> int:
             if not row.get("Latest Post URL"):
                 raise NotFound("no post URL on row")
             page = fetcher.post(row["Latest Post URL"])
+        except Unavailable:
+            # Rate-limited or a network error, not a missing post (5 Dec 2026: a throttled run noted
+            # "no longer public" on live posts). Status stays; to the back of the queue for a retry.
+            gave_up += 1
+            qual.set(row["_row"], {"Last Checked (IST)": fmt_time(checked_at), "Notes": "page did not load; not checked"})
+            log.warning("[%d/%d] %s: page did not load; status stays", i, len(rows), row.get("Name"))
+            if gave_up >= config.RECHECK_MAX_GIVE_UPS:
+                log.error("LinkedIn is throttling (%d pages did not load); %d creators left for the next run",
+                          gave_up, len(rows) - i)
+                blocked = True
+                break
+            continue
         except NotFound:
             page = None
             notes.append("latest known post is no longer public")

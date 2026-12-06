@@ -56,6 +56,8 @@ WATCH_MAX_PER_RUN = _int("WATCH_MAX_PER_RUN", 200)
 MAX_SEEN_POST_AGE_DAYS = _int("MAX_SEEN_POST_AGE_DAYS", 30)
 # Recheck visits the least recently checked creators first, up to this many per day.
 RECHECK_MAX_PER_RUN = _int("RECHECK_MAX_PER_RUN", 2000)
+# A recheck run stops once this many pages failed to load (LinkedIn is throttling: come back later).
+RECHECK_MAX_GIVE_UPS = _int("RECHECK_MAX_GIVE_UPS", 25)
 
 # Politeness / blocking.
 REQUEST_DELAY_MIN = _float("REQUEST_DELAY_MIN", 0.8)
