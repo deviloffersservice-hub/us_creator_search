@@ -14,7 +14,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-from creator_search import niches, rules
+from creator_search import config as v1config, niches, rules
 from creator_search.linkedin import Author, Blocked, Fetcher, NotFound, PostPage, normalize_slug, profile_url
 from creator_search.sheets import PROFILE_RE, Sheet, fmt_date, fmt_time, now_ist, parse_time
 from verify import decide  # v1's decision logic, unchanged
@@ -69,6 +69,31 @@ def run() -> int:
     counts = {"Qualified": 0, "Rejected": 0, "Watching": 0}
     reused = fetched = 0
     new_qualified, blocked = [], False
+    held: list[tuple] = []  # rows whose page shows them outside the market, not written yet
+    wrong_market = False
+
+    def settle(row: dict, slug: str | None, page: PostPage):
+        status, reason, activity, newest = decide(page, row, slug, now)
+        counts[status] += 1
+        a = page.author
+        bulk.set(row["_row"], {
+            "Name": a.name or row.get("Name", ""),
+            "Followers": a.followers if a.followers is not None else "",
+            "Total Posts": page.total_posts if page.total_posts is not None else row.get("Total Posts", ""),
+            "Newest Post Seen": fmt_date(newest), "Location Signal": rules.location_signal(page),
+            "Status": status, "Reason": reason, "Verified At (IST)": fmt_time(now_ist()),
+        })
+        if status == "Qualified" and slug and slug not in already:
+            already.add(slug)
+            new_qualified.append({
+                "Name": a.name or row.get("Name", ""), "Profile URL": profile_url(slug),
+                "Niche": row.get("Niche") or niches.OTHER, "Followers": a.followers,
+                "Total Posts": page.total_posts if page.total_posts is not None else "",
+                "Last Activity": fmt_date(activity), "Latest Post URL": row["Source Post URL"],
+                "Status": "Active", "First Qualified (IST)": fmt_time(now_ist()),
+                "Last Checked (IST)": fmt_time(now_ist()), "Notes": reason, "Found Via": row.get("Found Via", ""),
+            })
+
     for i, row in enumerate(todo, 1):
         m = PROFILE_RE.search(row.get("Profile URL", ""))
         slug = normalize_slug(m.group(1)) if m else None
@@ -95,34 +120,32 @@ def run() -> int:
             blocked = True
             break
 
-        status, reason, activity, newest = decide(page, row, slug, now)
-        counts[status] += 1
-        a = page.author
-        bulk.set(row["_row"], {
-            "Name": a.name or row.get("Name", ""),
-            "Followers": a.followers if a.followers is not None else "",
-            "Total Posts": page.total_posts if page.total_posts is not None else row.get("Total Posts", ""),
-            "Newest Post Seen": fmt_date(newest), "Location Signal": rules.location_signal(page),
-            "Status": status, "Reason": reason, "Verified At (IST)": fmt_time(now_ist()),
-        })
-        if status == "Qualified" and slug and slug not in already:
-            already.add(slug)
-            new_qualified.append({
-                "Name": a.name or row.get("Name", ""), "Profile URL": profile_url(slug),
-                "Niche": row.get("Niche") or niches.OTHER, "Followers": a.followers,
-                "Total Posts": page.total_posts if page.total_posts is not None else "",
-                "Last Activity": fmt_date(activity), "Latest Post URL": row["Source Post URL"],
-                "Status": "Active", "First Qualified (IST)": fmt_time(now_ist()),
-                "Last Checked (IST)": fmt_time(now_ist()), "Notes": reason, "Found Via": row.get("Found Via", ""),
-            })
+        if page.author.is_person and not page.author.in_market:
+            # Everyone in Bulk was in the market when found, and a move abroad is rare: hold the row
+            # until someone in the market follows. A long run on one subdomain is LinkedIn showing
+            # profiles there (see WRONG_MARKET_STREAK), not real moves.
+            held.append((row, slug, page))
+            if len(held) >= config.WRONG_MARKET_STREAK and len({h[2].author.country for h in held}) == 1:
+                log.error("the last %d people all show up on %s.linkedin.com: LinkedIn is likely showing "
+                          "profiles there; leaving them and the other %d rows for the next run",
+                          len(held), page.author.country, len(todo) - i)
+                held, wrong_market = [], True
+                break
+            continue
+        for h in held:
+            settle(*h)
+        held = []
+        settle(row, slug, page)
         if i % 25 == 0:
             bulk.flush()
+    if held:
+        log.info("%d rows show up outside %s; left for the next run to confirm", len(held), v1config.MARKET_NAME)
     bulk.flush()
     qual.append(new_qualified)
     log.info("done: %s; %d added to Qualified; %d checked from fresh page data, %d pages fetched",
              counts, len(new_qualified), reused, fetched)
     st.current.update({"verified": sum(counts.values()), **{k.lower(): v for k, v in counts.items()},
-                       "verify_reused": reused, "verify_fetched": fetched, "verify_blocked": blocked,
+                       "verify_reused": reused, "verify_fetched": fetched, "verify_blocked": blocked, "verify_wrong_market": wrong_market,
                        "verify_minutes": round((time.time() - started) / 60, 1)})
     st.save()
     return 2 if blocked and not sum(counts.values()) else 0

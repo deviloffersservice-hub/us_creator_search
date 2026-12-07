@@ -337,6 +337,8 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     card_ages = Counter()  # new in-market people on related-post cards, by the age of the post shown
     by_age: dict[str, Counter] = defaultdict(Counter)  # new-person pages: post age -> outcome
     turn = 0
+    odd: list[tuple] = []  # the current run of out-of-market people: (post, slug, subdomain, memory before)
+    wrong_market = False  # LinkedIn showed everyone on another subdomain (see WRONG_MARKET_STREAK)
 
     def saw(slug: str, published: datetime | None, url: str, text: str = ""):
         if not slug:
@@ -414,6 +416,31 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             log.info("progress: %d pages, %d found, %d new in-market people seen in related posts, %d already known",
                      pages, len(found), candidate_cards, skipped_known)
         a = page.author
+        if a.is_person and a.slug and not a.in_market:
+            odd.append((url, a.slug, a.country, st.seen.get(a.slug)))
+            if len(odd) >= config.WRONG_MARKET_STREAK and len({c for _, _, c, _ in odd}) == 1:
+                # Not that many foreigners in a row: LinkedIn is showing profiles on another subdomain.
+                # Forget what those pages "showed" (people out of market, posts without related posts).
+                for u, s, _, before in odd:
+                    st.dead.pop(u, None)
+                    decided.discard(s)
+                    if before is None:
+                        st.seen.pop(s, None)
+                    else:
+                        st.seen[s] = before
+                odd.clear()
+                if wrong_market:
+                    log.error("LinkedIn still shows every profile on %s.linkedin.com, not %s: stopping "
+                              "discovery for this run", a.country, v1config.MARKET_NAME)
+                    break
+                log.warning("the last %d people all show up on %s.linkedin.com: LinkedIn is likely showing "
+                            "profiles there; ignoring those pages and starting a new session",
+                            config.WRONG_MARKET_STREAK, a.country)
+                wrong_market = True
+                fetcher = Fetcher()
+                continue
+        elif a.is_person and a.slug:
+            odd.clear()
         saw(a.slug, page.published, page.url, page.text)
         if (not page.related and a.in_market and page.published
                 and (now - page.published).total_seconds() < config.RELATED_AFTER_DAYS * 86400):
@@ -556,7 +583,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
                   "company_posts": company_posts, "company_pages_refused": not companies_ok,
                   "searches": searcher.asked if searcher else 0,
                   "searches_answered": searcher.answered if searcher else 0, "search_posts": search_posts,
-                  "blocked": blocked,
+                  "blocked": blocked, "wrong_market": wrong_market,
                   "outcomes": {k: dict(v) for k, v in outcomes.items()}, "card_rejected": card_rejected,
                   "card_checks": dict(card_checks),
                   "by_reactions": {k: dict(v) for k, v in by_reactions.items()},

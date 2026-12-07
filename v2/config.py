@@ -57,6 +57,11 @@ WATCH_MAX = _int("V2_WATCH_MAX", 450)  # Watching rows due for a re-check, per r
 # so a run stays inside its hour when LinkedIn is slow; the rest wait for the next run, oldest first.
 VERIFY_MAX_MINUTES = _float("V2_VERIFY_MAX_MINUTES", 15)
 
+# At times LinkedIn shows every profile on another subdomain for a while (24 Nov and 6 Dec 2026: all
+# India profiles on www.linkedin.com), so everyone looks out-of-market. After this many people in a
+# row on the same other subdomain, discover and verify stop trusting the pages.
+WRONG_MARKET_STREAK = _int("V2_WRONG_MARKET_STREAK", 10)
+
 RECHECK_PER_RUN = _int("V2_RECHECK_PER_RUN", 150)
 ALERT_AFTER_EMPTY_RUNS = _int("V2_ALERT_AFTER_EMPTY_RUNS", 3)
 

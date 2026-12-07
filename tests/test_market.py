@@ -136,3 +136,116 @@ def test_recheck_keeps_the_status_when_a_page_did_not_load(india, monkeypatch):
     assert all("Status" not in v and v["Notes"] == "page did not load; not checked" for v in failed)
     assert tab.written[4]["Status"] == "Inactive"
     assert tab.written[2]["Notes"] == "latest known post is no longer public"
+
+
+def _india_post(slug, country, days_ago=1, related=()):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    aid = int((now - timedelta(days=days_ago)).timestamp() * 1000) << 22
+    page = PostPage(url=f"https://www.linkedin.com/posts/{slug}_x-activity-{aid}-ab",
+                    author=Author(slug.title(), slug, "in", country, 20_000),
+                    published=now - timedelta(days=days_ago), total_posts=50, text="")
+    page.related = list(related)
+    return page
+
+
+def test_discover_ignores_a_run_of_pages_on_the_wrong_subdomain(india, monkeypatch, tmp_path):
+    # 6 Dec 2026 (India run at 20:06 UTC): LinkedIn showed all 1,000 pages on www.linkedin.com with no
+    # related posts; 513 Indian people were remembered as out-of-market for 120 days and ~1,000 good
+    # posts as dead ends for 14.
+    from creator_search.linkedin import canonical_post_url
+    from v2 import config as v2config, discover
+    from v2.state import State
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    pages = {p.url: p for p in (_india_post(f"person{i}", "www", days_ago=5) for i in range(30))}
+    sessions = []
+
+    class _Fetcher:
+        def __init__(self):
+            sessions.append(self)
+
+        def post(self, url):
+            return pages[canonical_post_url(url)]
+
+    st = State()
+    st.remember("person3", "small", 900)
+    st.queue = [[u, discover.K_SEED, "", 0] for u in pages]
+    st.save()
+    monkeypatch.setattr(discover, "Fetcher", _Fetcher)
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "company_page", lambda *a, **k: ([], []))
+    monkeypatch.setattr(discover, "load_seed_file", lambda: [])
+    monkeypatch.setattr(v2config, "COMPANY_EVERY", 10**6)
+    assert discover.run(target=5, max_pages=100, use_sheet=False, use_search=False) == 0
+    st = State.load()
+    assert st.current["pages"] == 20 and st.current["wrong_market"]  # one new session, then it stops
+    assert len(sessions) == 2
+    assert st.seen == {"person3": st.seen["person3"]} and st.seen["person3"][0] == "small"
+    assert not st.dead
+
+
+def test_discover_still_rejects_single_people_abroad(india, monkeypatch, tmp_path):
+    from creator_search.linkedin import canonical_post_url
+    from v2 import config as v2config, discover
+    from v2.state import State
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    posts = [_india_post(f"p{i}", "in" if i % 5 == 0 else "www", days_ago=5) for i in range(25)]
+    pages = {p.url: p for p in posts}
+    st = State()
+    st.queue = [[u, discover.K_SEED, "", 0] for u in pages]
+    st.save()
+    monkeypatch.setattr(discover, "Fetcher", lambda: type("F", (), {"post": lambda self, u: pages[canonical_post_url(u)]})())
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "company_page", lambda *a, **k: ([], []))
+    monkeypatch.setattr(discover, "load_seed_file", lambda: [])
+    monkeypatch.setattr(v2config, "COMPANY_EVERY", 10**6)
+    assert discover.run(target=50, max_pages=100, use_sheet=False, use_search=False) == 0
+    st = State.load()
+    assert not st.current["wrong_market"] and st.current["found"] == 5
+    assert sum(1 for e in st.seen.values() if e[0] == "nonus") == 20
+
+
+class _BulkTab:
+    def __init__(self, rows):
+        self._rows, self.written = rows, {}
+
+    def rows(self):
+        return self._rows
+
+    def set(self, row_no, update):
+        self.written[row_no] = update
+
+    def append(self, rows):
+        self.appended = rows
+
+    def flush(self):
+        pass
+
+
+def _verify(monkeypatch, tmp_path, countries):
+    from creator_search.sheets import fmt_time, now_ist
+    from datetime import timedelta
+    from v2 import config as v2config, verify as v2verify
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    posts = [_india_post(f"w{i}", c, days_ago=30) for i, c in enumerate(countries)]
+    pages = {p.url: p for p in posts}
+    added = fmt_time(now_ist() - timedelta(days=1))
+    bulk = _BulkTab([{"_row": i + 2, "Name": p.author.name, "Profile URL": f"https://in.linkedin.com/in/{p.author.slug}",
+                      "Status": "Watching", "Source Post URL": p.url, "Added At (IST)": added,
+                      "Verified At (IST)": added, "Total Posts": "50"} for i, p in enumerate(posts)])
+    qual = _BulkTab([])
+    monkeypatch.setattr(v2verify, "Sheet", lambda _id: type("S", (), {
+        "tab": lambda self, name, headers: bulk if name == v2config.BULK_TAB else qual})())
+    monkeypatch.setattr(v2verify, "Fetcher", lambda: type("F", (), {"post": lambda self, u: pages[u]})())
+    assert v2verify.run() == 0
+    return {r: v["Status"] for r, v in bulk.written.items()}
+
+
+def test_verify_leaves_rows_alone_when_linkedin_shows_everyone_outside_the_market(india, monkeypatch, tmp_path):
+    got = _verify(monkeypatch, tmp_path, ["in", "in"] + ["www"] * 14)
+    assert got == {2: "Watching", 3: "Watching"}  # nobody rejected as "not India-based"
+
+
+def test_verify_still_rejects_a_real_move(india, monkeypatch, tmp_path):
+    got = _verify(monkeypatch, tmp_path, ["in", "ae", "in", "www"])
+    assert got == {2: "Watching", 3: "Rejected", 4: "Watching"}  # the last one waits for the next run
