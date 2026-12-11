@@ -462,3 +462,10 @@ def test_verify_time_budget_skips_only_watching_rows():
     assert not verify.out_of_time(1000.0, False, now=1000.0 + limit - 1)
     assert verify.out_of_time(1000.0, False, now=1000.0 + limit + 1)
     assert not verify.out_of_time(1000.0, True, now=1000.0 + limit * 10)
+
+
+def test_discover_time_budget():
+    from v2 import discover
+    limit = config.DISCOVER_MAX_MINUTES * 60
+    assert not discover.out_of_time(1000.0, now=1000.0 + limit - 1)
+    assert discover.out_of_time(1000.0, now=1000.0 + limit + 1)

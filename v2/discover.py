@@ -209,6 +209,11 @@ def rejection_status(page) -> str | None:
     return None
 
 
+def out_of_time(started: float, now: float | None = None) -> bool:
+    """True once discover has used its time budget (see DISCOVER_MAX_MINUTES)."""
+    return (now or time.time()) - started > config.DISCOVER_MAX_MINUTES * 60
+
+
 def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_minutes: int = 0,
         save_state: bool = True) -> int:
     st = State.load()
@@ -366,6 +371,9 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
         return None
 
     while len(found) < target and pages < max_pages:
+        if out_of_time(started):
+            log.info("time budget used after %d pages; the rest of the queue waits for the next run", pages)
+            break
         if companies_ok and pages and pages % config.COMPANY_EVERY == 0:
             # Company page turn: fresh posts from a company in one of the lanes, plus similar companies.
             order = [ln for ln in [*lanes.values(), general] if ln.companies and ln.used < ln.budget]
