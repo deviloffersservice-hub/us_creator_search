@@ -147,7 +147,9 @@ class Tab:
 
 class Sheet:
     def __init__(self, sheet_id: str = config.SHEET_ID):
-        self.book = _client().open_by_key(sheet_id)
+        # Opening the sheet is a read, so a dropped connection here is retried too
+        # (13 Dec 2026: a reset during the TLS handshake failed both India discover and recheck).
+        self.book = _retry(_client().open_by_key, sheet_id)
 
     def tab(self, title: str, headers: list[str]) -> Tab:
         try:

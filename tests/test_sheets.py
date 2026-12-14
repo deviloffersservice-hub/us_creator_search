@@ -194,3 +194,22 @@ def test_flush_retry_sends_the_cell_ranges_unchanged(monkeypatch):
     tab.set(2, {"Status": "Inactive"})
     tab.flush()
     assert len(sent) == 2 and tab.rows()[0]["Status"] == "Inactive"
+
+
+def test_opening_the_sheet_tries_again_when_google_drops_the_connection(monkeypatch):
+    # 13 Dec 2026: "Connection reset by peer" while opening the sheet crashed India discover and recheck.
+    import requests
+
+    monkeypatch.setattr(sheets.time, "sleep", lambda s: None)
+    calls = []
+
+    class FakeClient:
+        def open_by_key(self, key):
+            calls.append(key)
+            if len(calls) < 3:
+                raise requests.exceptions.ConnectionError("Connection reset by peer")
+            return "book"
+
+    monkeypatch.setattr(sheets, "_client", lambda: FakeClient())
+    assert sheets.Sheet("abc").book == "book"
+    assert calls == ["abc"] * 3
