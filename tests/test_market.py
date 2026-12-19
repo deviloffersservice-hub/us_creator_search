@@ -249,3 +249,39 @@ def test_verify_leaves_rows_alone_when_linkedin_shows_everyone_outside_the_marke
 def test_verify_still_rejects_a_real_move(india, monkeypatch, tmp_path):
     got = _verify(monkeypatch, tmp_path, ["in", "ae", "in", "www"])
     assert got == {2: "Watching", 3: "Rejected", 4: "Watching"}  # the last one waits for the next run
+
+
+def test_recheck_does_not_judge_a_page_without_the_author_card(india, monkeypatch):
+    # 18-19 Dec 2026: India pages came without the post count (or author link); two runs marked
+    # about 145 of 150 creators Inactive.
+    import recheck
+
+    tab = _QualTab(6)
+    from creator_search.sheets import fmt_time, now_ist
+    for r in tab._rows:
+        r["Total Posts"], r["Last Checked (IST)"] = "100", fmt_time(now_ist())
+
+    def page(n):
+        p = _page("in", 20_000)
+        if n == 0:
+            p.total_posts = 101  # a normal page: posted since the last check
+        elif n == 1:
+            p.total_posts = None  # stripped
+        elif n == 2:
+            p.author.country = ""  # stripped: no author link
+        elif n == 3:
+            p.total_posts, p.posts_at_least = None, 3000  # "3000+ Posts": a real page
+        return p
+
+    class _Fetcher:
+        def post(self, url):
+            return page(int(url.rsplit("/", 1)[1]))
+
+    monkeypatch.setattr(recheck, "Sheet", lambda: type("S", (), {"qualified": lambda self: tab})())
+    monkeypatch.setattr(recheck, "Fetcher", _Fetcher)
+    assert recheck.run(6) == 0
+    w = tab.written
+    assert w[2]["Status"] == "Active"
+    assert "Status" not in w[3] and w[3]["Notes"] == "page showed no post count; not checked"
+    assert "Status" not in w[4] and w[4]["Notes"] == "page showed no author link; not checked"
+    assert w[5]["Status"] == "Inactive" and w[6]["Status"] == "Inactive"

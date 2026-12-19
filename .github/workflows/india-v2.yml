@@ -84,13 +84,21 @@ jobs:
           if [ "$nb" -gt "$now" ]; then echo "waiting $((nb - now))s"; sleep $((nb - now)); fi
           echo "STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
+      # 18 Dec 2026: one GitHub API timeout here failed the step, skipped the whole hour's work and
+      # broke the chain for 1.75 hours. Retry, and if it still fails, do the work anyway: the
+      # "Queue the next run again" step at the end tries once more.
       - name: Queue the next hourly run now (a crash in this run can't break the chain)
         if: ${{ env.CHAIN == 'true' && !inputs.dry_run }}
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run india-v2.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
-            -f chained=true -f not_before="$((STARTED_AT + 3600))"
+          for wait in 15 30 60 0; do
+            gh workflow run india-v2.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+              -f chained=true -f not_before="$((STARTED_AT + 3600))" && exit 0
+            [ "$wait" = 0 ] || { echo "queueing failed; retrying in ${wait}s"; sleep "$wait"; }
+          done
+          exit 1
 
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -156,8 +164,12 @@ jobs:
           echo "runs waiting after this one: $waiting"
           if [ "$waiting" = "0" ]; then
             echo "the next run is gone; queueing it again"
-            gh workflow run india-v2.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
-              -f chained=true -f not_before="$((STARTED_AT + 3600))"
+            for wait in 15 30 60 0; do
+              gh workflow run india-v2.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+                -f chained=true -f not_before="$((STARTED_AT + 3600))" && exit 0
+              [ "$wait" = 0 ] || sleep "$wait"
+            done
+            exit 1
           fi
 
       - name: Alert (fails the run so GitHub emails you)

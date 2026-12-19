@@ -28,6 +28,18 @@ log = logging.getLogger("recheck")
 MOVED_STREAK_LIMIT = 10
 
 
+def _stripped(page, prev_posts) -> str:
+    """Why this page can't be judged, or "". On 18-19 Dec 2026 LinkedIn served India pages without the
+    author card for a while: no post count (and some without an author link, "now on .linkedin.com"),
+    so two runs marked about 145 of 150 creators Inactive, most of them falsely."""
+    if not page.author.country:
+        return "page showed no author link"
+    if (prev_posts is not None and page.total_posts is None and page.posts_at_least is None
+            and not rules.recent(page.published)):
+        return "page showed no post count"
+    return ""
+
+
 def run(limit: int) -> int:
     sheet = Sheet()
     qual = sheet.qualified()
@@ -61,14 +73,18 @@ def run(limit: int) -> int:
             if not row.get("Latest Post URL"):
                 raise NotFound("no post URL on row")
             page = fetcher.post(row["Latest Post URL"])
-        except Unavailable:
+            if (why := _stripped(page, prev_posts)):
+                raise Unavailable(why)
+        except Unavailable as e:
             # Rate-limited or a network error, not a missing post (5 Dec 2026: a throttled run noted
-            # "no longer public" on live posts). Status stays; to the back of the queue for a retry.
+            # "no longer public" on live posts), or a stripped page (see _stripped). Status stays;
+            # to the back of the queue for a retry.
+            why = str(e) if str(e).startswith("page showed") else "page did not load"
             gave_up += 1
-            qual.set(row["_row"], {"Last Checked (IST)": fmt_time(checked_at), "Notes": "page did not load; not checked"})
-            log.warning("[%d/%d] %s: page did not load; status stays", i, len(rows), row.get("Name"))
+            qual.set(row["_row"], {"Last Checked (IST)": fmt_time(checked_at), "Notes": f"{why}; not checked"})
+            log.warning("[%d/%d] %s: %s; status stays", i, len(rows), row.get("Name"), why)
             if gave_up >= config.RECHECK_MAX_GIVE_UPS:
-                log.error("LinkedIn is throttling (%d pages did not load); %d creators left for the next run",
+                log.error("LinkedIn is throttling (%d pages did not load or were stripped); %d creators left for the next run",
                           gave_up, len(rows) - i)
                 blocked = True
                 break
