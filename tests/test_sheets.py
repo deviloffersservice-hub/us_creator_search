@@ -142,6 +142,13 @@ def test_flush_tries_again_when_google_has_a_passing_error(monkeypatch):
     assert tab.rows()[0]["Status"] == "Inactive"
 
 
+def test_flush_tries_again_when_google_aborts_the_operation(monkeypatch):
+    # 19 Dec 2026: "[409]: The operation was aborted" crashed India verify.
+    tab = _flaky_tab(monkeypatch, failures=2, code=409)
+    tab.flush()
+    assert tab.rows()[0]["Status"] == "Inactive"
+
+
 def test_flush_tries_again_when_google_drops_the_connection(monkeypatch):
     # 13 Nov 2026: "Remote end closed connection without response" crashed the re-check.
     import requests

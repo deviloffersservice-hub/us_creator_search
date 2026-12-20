@@ -67,13 +67,13 @@ def _client() -> gspread.Client:
     return gspread.service_account(filename=path)
 
 
-RETRY_STATUS = {429, 500, 502, 503, 504}
+RETRY_STATUS = {409, 429, 500, 502, 503, 504}  # 409: "The operation was aborted" (a clash with another write)
 RETRY_WAITS = (5, 20, 60)  # seconds between attempts
 
 
 def _retry(call, *args, **kwargs):
     """Runs a Google Sheets call, trying again when Google answers with a passing error
-    (rate limit or "Internal error encountered") or drops the connection without answering.
+    (rate limit, "Internal error encountered" or "The operation was aborted") or drops the connection without answering.
     Only for calls that are safe to repeat:
     reads, and writes that set fixed cells. Not for appends, which could add rows twice."""
     for wait in (*RETRY_WAITS, None):
