@@ -64,7 +64,8 @@ DISCOVER_MAX_MINUTES = _float("V2_DISCOVER_MAX_MINUTES", 30)
 
 # At times LinkedIn shows every profile on another subdomain for a while (24 Nov and 6 Dec 2026: all
 # India profiles on www.linkedin.com), so everyone looks out-of-market. After this many people in a
-# row on the same other subdomain, discover and verify stop trusting the pages.
+# row on the same other subdomain, discover and verify stop trusting the pages (discover first opens a
+# known creator's post: if that one still shows in the market, the people are simply abroad).
 WRONG_MARKET_STREAK = _int("V2_WRONG_MARKET_STREAK", 10)
 
 RECHECK_PER_RUN = _int("V2_RECHECK_PER_RUN", 150)

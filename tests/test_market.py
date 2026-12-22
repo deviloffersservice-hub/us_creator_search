@@ -184,6 +184,57 @@ def test_discover_ignores_a_run_of_pages_on_the_wrong_subdomain(india, monkeypat
     assert not st.dead
 
 
+@pytest.mark.parametrize("control_country, stops", [("in", False), ("pk", True)])
+def test_discover_checks_a_known_creator_before_distrusting_a_run_abroad(india, monkeypatch, tmp_path,
+                                                                        control_country, stops):
+    # 21 Dec 2026: runs of real people in Pakistan were taken for LinkedIn showing the wrong subdomain.
+    from creator_search.linkedin import canonical_post_url
+    from v2 import config as v2config, discover
+    from v2.state import State
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    pages = {p.url: p for p in (_india_post(f"person{i}", "pk", days_ago=5) for i in range(30))}
+    control = _india_post("known", control_country, days_ago=5)
+    row = {"_row": 2, "Profile URL": "https://www.linkedin.com/in/known", "Status": "Active",
+           "Latest Post URL": control.url, "Last Activity": ""}
+
+    class _Tab:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def rows(self):
+            return self._rows
+
+        def append(self, rows): pass
+        def set(self, row_no, update): pass
+        def flush(self): pass
+
+    class _Sheet:
+        def __init__(self, sheet_id): pass
+
+        def tab(self, name, headers):
+            return _Tab([row] if name == v2config.QUALIFIED_TAB else [])
+
+        def known_creators(self, name_prefix=""):
+            return {"known"}, {"known"}, []
+
+    everything = {**pages, control.url: control}
+    st = State()
+    st.queue = [[u, discover.K_SEED, "", 0] for u in pages]
+    st.save()
+    monkeypatch.setattr(discover, "Sheet", _Sheet)
+    monkeypatch.setattr(discover, "Fetcher",
+                        lambda: type("F", (), {"post": lambda self, u: everything[canonical_post_url(u)]})())
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "company_page", lambda *a, **k: ([], []))
+    monkeypatch.setattr(discover, "load_seed_file", lambda: [])
+    monkeypatch.setattr(v2config, "COMPANY_EVERY", 10**6)
+    assert discover.run(target=5, max_pages=100, use_sheet=True, use_search=False) == 0
+    st = State.load()
+    assert st.current["wrong_market"] is stops
+    assert st.current["pages"] == (20 if stops else 31)  # 30 people abroad, then the known creator's post
+    assert sum(1 for e in st.seen.values() if e[0] == "nonus") == (0 if stops else 30)
+
+
 def test_discover_still_rejects_single_people_abroad(india, monkeypatch, tmp_path):
     from creator_search.linkedin import canonical_post_url
     from v2 import config as v2config, discover

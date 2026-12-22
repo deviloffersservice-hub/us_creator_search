@@ -214,6 +214,20 @@ def out_of_time(started: float, now: float | None = None) -> bool:
     return (now or time.time()) - started > config.DISCOVER_MAX_MINUTES * 60
 
 
+def market_visible(fetcher, control_urls: list[str], tries: int = 3) -> bool:
+    """Does LinkedIn still show people we know are in the market there? Tells a run of real foreigners
+    from LinkedIn showing everyone on another subdomain (see WRONG_MARKET_STREAK)."""
+    for url in random.sample(control_urls, min(tries, len(control_urls))):
+        try:
+            if fetcher.post(url).author.in_market:
+                return True
+        except NotFound:
+            continue
+        except Blocked:
+            break  # the crawl's next page meets the same block and ends the run properly
+    return False
+
+
 def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_minutes: int = 0,
         save_state: bool = True) -> int:
     st = State.load()
@@ -251,6 +265,8 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             if m:
                 qualified_rows[normalize_slug(m.group(1))] = row
     known_slugs |= {s for s, e in st.seen.items() if e[0] == "added"}
+    controls = [r["Latest Post URL"] for r in qualified_rows.values()
+                if r.get("Status") == "Active" and r.get("Latest Post URL")]
 
     slot = int(time.time() // 3600) + config.NICHE_SLOT_OFFSET
     lane_niches = niches.rotation(config.NICHES_PER_RUN, slot=slot)
@@ -426,6 +442,14 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
         a = page.author
         if a.is_person and a.slug and not a.in_market:
             odd.append((url, a.slug, a.country, st.seen.get(a.slug)))
+            if len(odd) >= config.WRONG_MARKET_STREAK and len({c for _, _, c, _ in odd}) == 1:
+                if market_visible(fetcher, controls):
+                    # 21 Dec 2026: the queue led into a cluster of real people in Pakistan, and 8 of 10
+                    # runs stopped early although LinkedIn showed Indian profiles normally.
+                    log.info("the last %d people are all on %s.linkedin.com, but known %s creators still show "
+                             "up normally: real people abroad, carrying on", len(odd), a.country,
+                             v1config.MARKET_NAME)
+                    odd.clear()
             if len(odd) >= config.WRONG_MARKET_STREAK and len({c for _, _, c, _ in odd}) == 1:
                 # Not that many foreigners in a row: LinkedIn is showing profiles on another subdomain.
                 # Forget what those pages "showed" (people out of market, posts without related posts).
