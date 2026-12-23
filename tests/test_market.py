@@ -336,3 +336,51 @@ def test_recheck_does_not_judge_a_page_without_the_author_card(india, monkeypatc
     assert "Status" not in w[3] and w[3]["Notes"] == "page showed no post count; not checked"
     assert "Status" not in w[4] and w[4]["Notes"] == "page showed no author link; not checked"
     assert w[5]["Status"] == "Inactive" and w[6]["Status"] == "Inactive"
+
+
+@pytest.mark.parametrize("recovers", [False, True])
+def test_discover_keeps_posts_when_linkedin_leaves_off_related_posts(india, monkeypatch, tmp_path, recovers):
+    # 22 Dec 2026 (India runs at 15:36 and 18:36 UTC): 1,000 pages each without one related post, and
+    # about 1,700 good posts were put aside as dead ends for 14 days.
+    from creator_search.linkedin import canonical_post_url
+    from v2 import config as v2config, discover
+    from v2.state import State
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(v2config, "NO_RELATED_LIMIT", 10)
+    pages = {p.url: p for p in (_india_post(f"person{i}", "in", days_ago=5) for i in range(30))}
+    for p in pages.values():
+        p.author.followers = 900
+    card = _india_post("company", "in", days_ago=5)
+    card.author.kind = "company"
+    sessions, read = [], []
+
+    class _Fetcher:
+        def __init__(self):
+            sessions.append(self)
+
+        def post(self, url):
+            read.append(canonical_post_url(url))
+            page = {**pages, card.url: card}[read[-1]]
+            page.related = [card] if recovers and len(read) == 11 else []
+            return page
+
+    st = State()
+    st.queue = [[u, discover.K_CANDIDATE if i % 2 else discover.K_SEED, "", 0] for i, u in enumerate(pages)]
+    st.save()
+    monkeypatch.setattr(card, "reactions", 0, raising=False)
+    monkeypatch.setattr(discover, "Fetcher", _Fetcher)
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "company_page", lambda *a, **k: ([], []))
+    monkeypatch.setattr(discover, "load_seed_file", lambda: [])
+    monkeypatch.setattr(v2config, "COMPANY_EVERY", 10**6)
+    assert discover.run(target=5, max_pages=100, use_sheet=False, use_search=False) == 0
+    st = State.load()
+    assert st.current["no_related"] and len(sessions) == 2
+    queued = {q[0]: q[1] for q in st.queue}
+    assert discover.K_CANDIDATE not in [queued[u] for u in read[:10]]  # already judged: read again for related posts
+    assert all(st.seen[pages[u].author.slug][0] == "small" for u in read[:10])
+    if recovers:
+        assert len(read) == 31 and set(queued) == set(read[:10])  # the rest of the run went on as usual
+        assert not set(read[:10]) & set(st.dead) and len(st.dead) == 20
+    else:
+        assert len(read) == 20 and set(queued) == set(pages) and not st.dead  # stopped, nothing lost

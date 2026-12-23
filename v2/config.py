@@ -68,6 +68,12 @@ DISCOVER_MAX_MINUTES = _float("V2_DISCOVER_MAX_MINUTES", 30)
 # known creator's post: if that one still shows in the market, the people are simply abroad).
 WRONG_MARKET_STREAK = _int("V2_WRONG_MARKET_STREAK", 10)
 
+# At times LinkedIn leaves the related posts off every page (22 Dec 2026: two India runs read 1,000 pages
+# each without one, and about 1,700 good posts were put aside as dead ends). When a run's first this many
+# posts old enough to show some all show none, discover forgets that and starts a new session; if it
+# happens again, it stops. A normal run sees hundreds of related posts in its first 50 pages.
+NO_RELATED_LIMIT = _int("V2_NO_RELATED_LIMIT", 100)
+
 RECHECK_PER_RUN = _int("V2_RECHECK_PER_RUN", 150)
 ALERT_AFTER_EMPTY_RUNS = _int("V2_ALERT_AFTER_EMPTY_RUNS", 3)
 

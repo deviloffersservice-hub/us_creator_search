@@ -361,6 +361,10 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     odd: list[tuple] = []  # the current run of out-of-market people: (post, slug, subdomain, memory before)
     wrong_market = False  # LinkedIn showed everyone on another subdomain (see WRONG_MARKET_STREAK)
 
+    bare: list[list] = []  # queue items read while no page has shown a related post yet
+    requeue: list[list] = []  # ... that go back in the queue, because LinkedIn was leaving them off
+    no_related = False  # LinkedIn left the related posts off every page (see NO_RELATED_LIMIT)
+
     def saw(slug: str, published: datetime | None, url: str, text: str = ""):
         if not slug:
             return
@@ -387,6 +391,18 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
         return None
 
     while len(found) < target and pages < max_pages:
+        if len(bare) >= config.NO_RELATED_LIMIT and not related_cards:
+            for item in bare:
+                st.dead.pop(item[0], None)
+            requeue += bare
+            bare.clear()
+            if no_related:
+                log.error("LinkedIn still leaves the related posts off every page: stopping discovery for this run")
+                break
+            log.warning("none of the first %d posts showed related posts: LinkedIn is likely leaving them off; "
+                        "keeping those posts for later and starting a new session", len(requeue))
+            no_related = True
+            fetcher = Fetcher()
         if out_of_time(started):
             log.info("time budget used after %d pages; the rest of the queue waits for the next run", pages)
             break
@@ -480,6 +496,9 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
                              lane.niche or ""]
         elif not page.related:
             st.dead[url] = int(time.time())  # a dead end: don't spend a page on it again soon
+            if not related_cards:
+                # Its author is judged below, so a new person's post is only worth its related posts later.
+                bare.append([url, K_KNOWN if kind == K_CANDIDATE else kind, lane.niche or "", reactions])
 
         follow = lane if lane.niche and depth < config.LANE_DEPTH else general
         for r in page.related:
@@ -602,7 +621,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             print(r)
 
     left = sorted(item for lane in [*lanes.values(), general] for item in lane.leftovers() if item[3] not in visited)
-    st.queue = [[url, kind, niche, reactions] for *_, url, kind, niche, reactions in left[: config.QUEUE_MAX]]
+    st.queue = (requeue + [[url, kind, niche, reactions] for *_, url, kind, niche, reactions in left])[: config.QUEUE_MAX]
     for key, lane in [*lanes.items(), ("", general)]:
         st.companies[key] = list(dict.fromkeys(lane.companies + st.companies.get(key, [])))[:300]
     log.info("company pages read: %d, giving %d fresh posts to start from", company_pages, company_posts)
@@ -615,7 +634,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
                   "company_posts": company_posts, "company_pages_refused": not companies_ok,
                   "searches": searcher.asked if searcher else 0,
                   "searches_answered": searcher.answered if searcher else 0, "search_posts": search_posts,
-                  "blocked": blocked, "wrong_market": wrong_market,
+                  "blocked": blocked, "wrong_market": wrong_market, "no_related": no_related,
                   "outcomes": {k: dict(v) for k, v in outcomes.items()}, "card_rejected": card_rejected,
                   "card_checks": dict(card_checks),
                   "by_reactions": {k: dict(v) for k, v in by_reactions.items()},
