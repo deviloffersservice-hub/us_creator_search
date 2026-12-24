@@ -6,6 +6,7 @@
   runs:      recent run metrics (for the Run Log and alerts)
   later:     url -> [epoch, niche]  posts too new to show related posts, to read again from epoch on
   dead:      url -> epoch           crawl-only posts that showed no related posts (see DEAD_POST_DAYS)
+  read:      url -> epoch           posts read that showed related posts (see READ_POST_DAYS)
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ class State:
         self.phrases: dict[str, list[int]] = data.get("phrases", {})  # search phrase -> [times asked, times answered]
         self.later: dict[str, list] = data.get("later", {})
         self.dead: dict[str, int] = data.get("dead", {})
+        self.read: dict[str, int] = data.get("read", {})
         self.migrated: str = data.get("migrated", "")  # "<from sheet>-><to sheet>" once v2.migrate has copied rows
         self.current: dict = {}  # metrics for this run, filled in by each step
 
@@ -64,7 +66,7 @@ class State:
                        "companies": {k: v[:300] for k, v in self.companies.items()},
                        "companies_done": self.companies_done, "migrated": self.migrated,
                        "phrases": self.phrases, "later": self.later,
-                       "dead": self.dead}, f, separators=(",", ":"))
+                       "dead": self.dead, "read": self.read}, f, separators=(",", ":"))
         tmp.replace(self.path)
 
     # --- people already checked -------------------------------------------------------------
@@ -96,5 +98,6 @@ class State:
         dead = sorted(((t, u) for u, t in self.dead.items() if now - t <= config.DEAD_POST_DAYS * 86400),
                       reverse=True)
         self.dead = {u: t for t, u in dead[: config.DEAD_MAX]}
+        self.read = {u: t for u, t in self.read.items() if now - t <= config.READ_POST_DAYS * 86400}
         keep = config.SNAPSHOT_MINUTES * 60 * 3
         self.snapshots = {s: v for s, v in self.snapshots.items() if now - v.get("t", 0) <= keep}

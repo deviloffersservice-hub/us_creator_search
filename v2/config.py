@@ -46,6 +46,10 @@ LATER_MAX = _int("V2_LATER_MAX", 3000)
 # are not read again for this long: India runs re-read the same ~850 such posts every hour.
 DEAD_POST_DAYS = _int("V2_DEAD_POST_DAYS", 14)
 DEAD_MAX = _int("V2_DEAD_MAX", 60000)
+# Posts that did show related posts are not read again for this long either. Without it the best-ranked
+# posts of known creators came up again every hour, and about 800 of each India run's 1,000 pages led to
+# the same people (23-24 Dec 2026: 3 creators in 9 runs). After that their related posts may have changed.
+READ_POST_DAYS = _int("V2_READ_POST_DAYS", 3)
 SNAPSHOT_MINUTES = _int("V2_SNAPSHOT_MINUTES", 60)  # verify reuses page data this fresh
 
 # Watching: check often while new (prolific people post daily), then every few hours.

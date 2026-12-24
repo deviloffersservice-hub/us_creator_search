@@ -384,3 +384,44 @@ def test_discover_keeps_posts_when_linkedin_leaves_off_related_posts(india, monk
         assert not set(read[:10]) & set(st.dead) and len(st.dead) == 20
     else:
         assert len(read) == 20 and set(queued) == set(pages) and not st.dead  # stopped, nothing lost
+
+
+def test_discover_does_not_read_the_same_posts_every_run(india, monkeypatch, tmp_path):
+    # 23-24 Dec 2026: posts that showed related posts came back every hour, so India runs spent
+    # about 800 of 1,000 pages on the same posts and found nobody.
+    import time
+    from creator_search.linkedin import canonical_post_url
+    from v2 import config as v2config, discover
+    from v2.state import State
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(v2config, "COMPANY_EVERY", 10**6)
+    posts = [_india_post(f"person{i}", "in", days_ago=5) for i in range(20)]
+    for i, p in enumerate(posts):
+        p.author.followers = 900
+        p.reactions = 0
+        p.related = [posts[i ^ 1]]  # pairs that lead to each other
+    pages = {p.url: p for p in posts}
+    read = []
+
+    class _Fetcher:
+        def post(self, url):
+            read.append(canonical_post_url(url))
+            return pages[read[-1]]
+
+    monkeypatch.setattr(discover, "Fetcher", _Fetcher)
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "load_seed_file", lambda: list(pages))  # offered again every run
+
+    def crawl():
+        read.clear()
+        assert discover.run(target=5, max_pages=10, use_sheet=False, use_search=False) == 0
+        return set(read)
+
+    first, second = crawl(), crawl()
+    assert len(first) == len(second) == 10 and not first & second  # the second run goes deeper
+    assert crawl() == set()
+    st = State.load()
+    st.read = {u: int(time.time()) - (v2config.READ_POST_DAYS * 86400 + 60) for u in st.read}
+    monkeypatch.setattr(State, "prune", lambda self: None)
+    st.save()
+    assert len(crawl()) == 10  # days later they may show other people

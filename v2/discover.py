@@ -272,7 +272,8 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     lane_niches = niches.rotation(config.NICHES_PER_RUN, slot=slot)
     log.info("niche lanes this run: %s", ", ".join(lane_niches))
     lane_budget = max_pages * config.LANE_SHARE / max(len(lane_niches), 1)
-    visited: set[str] = set()
+    # Posts read in the last few days count as visited: their authors are judged, their related posts queued.
+    visited = {u for u, t in st.read.items() if time.time() - t <= config.READ_POST_DAYS * 86400}
     lanes = {n: Lane(n, lane_budget, now, visited, st.dead) for n in lane_niches}
     general = Lane(None, float("inf"), now, visited, st.dead)
     fetcher = Fetcher()
@@ -336,6 +337,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     for key, lane in [*lanes.items(), ("", general)]:
         for slug in st.companies.get(key, []) + (phrases.COMPANIES.get(key, []) if key else []):
             lane.add_company(slug, st.companies_done, tnow)
+    log.info("%d posts read in the last %d days are not read again yet", len(visited), config.READ_POST_DAYS)
     log.info("%d posts read lately showed no related posts; not reading them again yet", len(st.dead))
     for lane in [*lanes.values(), general]:
         log.info("lane %s: %d posts and %d company pages to start from", lane.niche or "general",
@@ -471,6 +473,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
                 # Forget what those pages "showed" (people out of market, posts without related posts).
                 for u, s, _, before in odd:
                     st.dead.pop(u, None)
+                    st.read.pop(u, None)
                     decided.discard(s)
                     if before is None:
                         st.seen.pop(s, None)
@@ -499,6 +502,8 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             if not related_cards:
                 # Its author is judged below, so a new person's post is only worth its related posts later.
                 bare.append([url, K_KNOWN if kind == K_CANDIDATE else kind, lane.niche or "", reactions])
+        elif a.followers is not None or not (a.is_person and a.in_market):  # (else unreadable: may be retried)
+            st.read[url] = int(time.time())
 
         follow = lane if lane.niche and depth < config.LANE_DEPTH else general
         for r in page.related:

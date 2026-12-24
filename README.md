@@ -110,6 +110,8 @@ India has far fewer creators in range than the US, so its crawl is tuned to keep
 
 - LinkedIn shows no related posts on a post under ~3 days old. Such posts are remembered and read
   again once they are 3.5 days old (both markets; `V2_RELATED_AFTER_DAYS`).
+- A post that did show related posts is not read again for 3 days (both markets; `V2_READ_POST_DAYS`),
+  so each run goes deeper into the queue instead of re-reading the best-ranked posts.
 - India's web searches cover the past month (`SEARCH_TIMELIMIT: m`), not the past week.
 - India follows people whose newest seen post is up to 90 days old (`MAX_SEEN_POST_AGE_DAYS: 90`).
   They still only qualify after posting within 14 days: until then they wait in Watching.
