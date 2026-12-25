@@ -75,7 +75,7 @@ def _retry(call, *args, **kwargs):
     """Runs a Google Sheets call, trying again when Google answers with a passing error
     (rate limit, "Internal error encountered" or "The operation was aborted") or drops the connection without answering.
     Only for calls that are safe to repeat:
-    reads, and writes that set fixed cells. Not for appends, which could add rows twice."""
+    reads, and writes that set fixed cells. Appends could add rows twice: see Tab.append."""
     for wait in (*RETRY_WAITS, None):
         try:
             return call(*args, **kwargs)
@@ -127,8 +127,23 @@ class Tab:
         if not records:
             return
         rows = [[r.get(h, "") for h in self.headers] for r in records]
-        self.ws.append_rows(rows, value_input_option="RAW", insert_data_option="INSERT_ROWS",
-                            table_range="A1")
+        # 24 Dec 2026: one "503 service is currently unavailable" here lost an hour's 68 creators.
+        # An append that failed may still have reached the sheet, so look for its profiles before
+        # sending it again. Tabs without profile links can't be checked: one attempt only.
+        links = {str(r.get("Profile URL") or "") for r in records}
+        checkable = "Profile URL" in self.headers and "" not in links
+        attempts = 0
+
+        def send():
+            nonlocal attempts
+            attempts += 1
+            if attempts > 1 and links <= {r["Profile URL"] for r in self.rows()}:
+                log.warning("the rows did reach the sheet; not adding them again")
+                return
+            self.ws.append_rows(rows, value_input_option="RAW", insert_data_option="INSERT_ROWS",
+                                table_range="A1")
+
+        _retry(send) if checkable else send()
 
     def set(self, row: int, values: dict):
         for key, val in values.items():

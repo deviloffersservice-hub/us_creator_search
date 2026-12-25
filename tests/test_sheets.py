@@ -220,3 +220,44 @@ def test_opening_the_sheet_tries_again_when_google_drops_the_connection(monkeypa
     monkeypatch.setattr(sheets, "_client", lambda: FakeClient())
     assert sheets.Sheet("abc").book == "book"
     assert calls == ["abc"] * 3
+
+
+def _flaky_append(monkeypatch, headers, lands, code=503):
+    """A tab whose first append fails with a Google error, after (lands) or before adding the rows."""
+    import gspread
+
+    monkeypatch.setattr(sheets.time, "sleep", lambda s: None)
+    ws = FakeWS("Bulk")
+    tab = sheets.Tab(ws, headers)
+    real, calls = ws.append_rows, []
+
+    def append_rows(rows, **kw):
+        calls.append(rows)
+        if len(calls) > 1 or lands:
+            real(rows, **kw)
+        if len(calls) == 1:
+            raise gspread.exceptions.APIError(_Resp(code))
+
+    ws.append_rows = append_rows
+    return tab, calls
+
+
+def test_append_tries_again_without_ever_adding_rows_twice(monkeypatch):
+    # 24 Dec 2026: "[503]: The service is currently unavailable" lost a whole India discover run.
+    people = [{"Name": n, "Profile URL": f"https://www.linkedin.com/in/{n}/"} for n in ("jane", "raj")]
+    for lands, sends in ((False, 2), (True, 1)):
+        tab, calls = _flaky_append(monkeypatch, sheets.BULK_HEADERS, lands)
+        tab.append(people)
+        assert [r["Name"] for r in tab.rows()] == ["jane", "raj"]
+        assert len(calls) == sends
+
+
+def test_append_does_not_retry_what_it_cannot_check_or_a_real_mistake(monkeypatch):
+    import gspread
+    import pytest
+
+    for headers, code in ((["Run At", "Pages"], 503), (sheets.BULK_HEADERS, 400)):
+        tab, calls = _flaky_append(monkeypatch, headers, lands=False, code=code)
+        with pytest.raises(gspread.exceptions.APIError):
+            tab.append([{"Run At": "x", "Profile URL": "https://www.linkedin.com/in/jane/"}])
+        assert len(calls) == 1
