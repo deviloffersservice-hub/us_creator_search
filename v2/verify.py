@@ -15,8 +15,9 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from creator_search import config as v1config, niches, rules
-from creator_search.linkedin import Author, Blocked, Fetcher, NotFound, PostPage, normalize_slug, profile_url
+from creator_search.linkedin import Author, Blocked, Fetcher, NotFound, PostPage, normalize_slug, profile_url, to_int
 from creator_search.sheets import PROFILE_RE, Sheet, fmt_date, fmt_time, now_ist, parse_time
+from recheck import _stripped
 from verify import decide  # v1's decision logic, unchanged
 
 from . import config
@@ -71,6 +72,8 @@ def run() -> int:
     new_qualified, blocked = [], False
     held: list[tuple] = []  # rows whose page shows them outside the market, not written yet
     wrong_market = False
+    stripped = in_session = 0  # pages LinkedIn served without the author card: all, and in this session
+    new_session = False
 
     def settle(row: dict, slug: str | None, page: PostPage):
         status, reason, activity, newest = decide(page, row, slug, now)
@@ -120,6 +123,24 @@ def run() -> int:
             blocked = True
             break
 
+        why = _stripped(page, to_int(row.get("Total Posts")))
+        if not why and page.author.followers is None:
+            why = "page showed no follower count"
+        if why:
+            # 24-25 Dec 2026: whole sessions came without the post count. Such a page can't show a new
+            # post, so judging it could reject a good creator for good. Status stays; back of the queue.
+            bulk.set(row["_row"], {"Verified At (IST)": fmt_time(now_ist())})
+            stripped += 1
+            in_session += 1
+            if in_session >= v1config.RECHECK_MAX_GIVE_UPS:
+                if new_session:
+                    log.error("LinkedIn still serves stripped pages (%s); %d rows left for the next run",
+                              why, len(todo) - i)
+                    break
+                log.warning("%d stripped pages (%s); starting a new session", in_session, why)
+                fetcher, new_session, in_session = Fetcher(), True, 0
+            continue
+
         if page.author.is_person and not page.author.in_market:
             # Everyone in Bulk was in the market when found, and a move abroad is rare: hold the row
             # until someone in the market follows. A long run on one subdomain is LinkedIn showing
@@ -142,10 +163,13 @@ def run() -> int:
         log.info("%d rows show up outside %s; left for the next run to confirm", len(held), v1config.MARKET_NAME)
     bulk.flush()
     qual.append(new_qualified)
+    if stripped:
+        log.warning("%d pages came without the author card; those rows keep their status", stripped)
     log.info("done: %s; %d added to Qualified; %d checked from fresh page data, %d pages fetched",
              counts, len(new_qualified), reused, fetched)
     st.current.update({"verified": sum(counts.values()), **{k.lower(): v for k, v in counts.items()},
                        "verify_reused": reused, "verify_fetched": fetched, "verify_blocked": blocked, "verify_wrong_market": wrong_market,
+                       "verify_stripped": stripped,
                        "verify_minutes": round((time.time() - started) / 60, 1)})
     st.save()
     return 2 if blocked and not sum(counts.values()) else 0

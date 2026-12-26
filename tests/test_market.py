@@ -302,6 +302,46 @@ def test_verify_still_rejects_a_real_move(india, monkeypatch, tmp_path):
     assert got == {2: "Watching", 3: "Rejected", 4: "Watching"}  # the last one waits for the next run
 
 
+@pytest.mark.parametrize("recovers", [False, True])
+def test_verify_does_not_judge_a_page_without_the_author_card(india, monkeypatch, tmp_path, recovers):
+    # 24-25 Dec 2026: whole sessions without the post count. Rows past their 14 days of watching must
+    # not be rejected on such a page; after a few, verify tries one new session, then stops.
+    from datetime import timedelta
+    from creator_search.sheets import fmt_time, now_ist
+    from v2 import config as v2config, verify as v2verify
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(config, "RECHECK_MAX_GIVE_UPS", 3)
+    added, checked = fmt_time(now_ist() - timedelta(days=15)), fmt_time(now_ist() - timedelta(days=1))
+    pages = {p.url: p for p in (_india_post(f"s{i}", "in", days_ago=30) for i in range(10))}
+    bulk = _BulkTab([{"_row": i + 2, "Name": p.author.name, "Profile URL": f"https://in.linkedin.com/in/{p.author.slug}",
+                      "Status": "Watching", "Source Post URL": u, "Added At (IST)": added,
+                      "Verified At (IST)": checked, "Total Posts": "50"} for i, (u, p) in enumerate(pages.items())])
+    sessions = []
+
+    class _Fetcher:
+        def __init__(self):
+            sessions.append(self)
+
+        def post(self, url):
+            p = pages[url]
+            good = recovers and len(sessions) > 1
+            p.total_posts = p.posts_at_least = 51 if good else None
+            if not good and url == list(pages)[1]:
+                p.author = Author()  # no author link at all
+            return p
+
+    qual = _BulkTab([])
+    monkeypatch.setattr(v2verify, "Sheet", lambda _id: type("S", (), {
+        "tab": lambda self, name, headers: bulk if name == v2config.BULK_TAB else qual})())
+    monkeypatch.setattr(v2verify, "Fetcher", _Fetcher)
+    assert v2verify.run() == 0
+    assert len(sessions) == 2
+    assert all("Status" not in bulk.written[r] for r in (2, 3, 4))
+    judged = {r: v["Status"] for r, v in bulk.written.items() if "Status" in v}
+    assert judged == ({r: "Qualified" for r in range(5, 12)} if recovers else {})
+    assert len(bulk.written) == (10 if recovers else 6)
+
+
 def test_recheck_does_not_judge_a_page_without_the_author_card(india, monkeypatch):
     # 18-19 Dec 2026: India pages came without the post count (or author link); two runs marked
     # about 145 of 150 creators Inactive.
