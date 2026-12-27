@@ -30,6 +30,7 @@ from urllib.parse import unquote
 from creator_search.sheets import Sheet, fmt_time
 from v2 import config
 from v2.creators import existing_rows, read_tab, slug_of, sort, write
+from v2.websearch import DDGS
 
 log = logging.getLogger("v2.emails")
 
@@ -226,7 +227,6 @@ def found_count(rows: dict[str, dict]) -> int:
 
 def search(query: str, backend: str) -> list[dict]:
     """One engine's results ([] when it has none). Raises SearchRefused when it blocks or fails."""
-    from ddgs import DDGS
     try:
         return DDGS().text(query, region="in-en", max_results=10, backend=backend)
     except Exception as e:  # ddgs raises its own types for blocks, timeouts and empty results

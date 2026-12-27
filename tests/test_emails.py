@@ -293,8 +293,6 @@ def test_find_tries_the_next_engine_when_one_shows_nothing():
 
 
 def test_search_turns_engine_errors_into_refused(monkeypatch):
-    import ddgs
-
     class Boom:
         def text(self, *a, **k):
             raise RuntimeError("202 Ratelimit")
@@ -303,9 +301,9 @@ def test_search_turns_engine_errors_into_refused(monkeypatch):
         def text(self, *a, **k):
             raise RuntimeError("No results found.")
 
-    monkeypatch.setattr(ddgs, "DDGS", Boom)
+    monkeypatch.setattr(emails, "DDGS", Boom)
     import pytest
     with pytest.raises(SearchRefused):
         emails.search("q", "yahoo")
-    monkeypatch.setattr(ddgs, "DDGS", Empty)
+    monkeypatch.setattr(emails, "DDGS", Empty)
     assert emails.search("q", "yahoo") == []

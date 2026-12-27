@@ -14,6 +14,8 @@ import time
 from creator_search import config
 from creator_search.linkedin import POST_URL_RE, canonical_post_url
 
+from .websearch import DDGS
+
 log = logging.getLogger("v2.sources")
 
 COMPANY_RE = re.compile(r"https://([a-z]{2,3})\.linkedin\.com/company/([^\"?&/#\s<]+)")
@@ -70,7 +72,7 @@ class Searcher:
         self.cooldown = 0
         self.answered = self.asked = 0
         try:
-            from ddgs import DDGS
+            import ddgs  # noqa: F401  (only checks that it is installed)
             self._ddgs = DDGS
         except ImportError:
             self._ddgs = None
