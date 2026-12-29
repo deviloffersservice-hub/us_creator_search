@@ -465,3 +465,71 @@ def test_discover_does_not_read_the_same_posts_every_run(india, monkeypatch, tmp
     monkeypatch.setattr(State, "prune", lambda self: None)
     st.save()
     assert len(crawl()) == 10  # days later they may show other people
+
+
+@pytest.mark.parametrize("known_posts", [30, 3])
+def test_discover_limits_pages_spent_abroad_while_known_creators_posts_wait(india, monkeypatch, tmp_path, known_posts):
+    # 28-29 Dec 2026: posts from abroad and companies led to more of their kind and filled up to 940 of
+    # 1,000 pages (0-4 creators found), while known creators' older posts were never reached.
+    from creator_search.linkedin import canonical_post_url
+    from v2 import config as v2config, discover
+    from v2.state import State
+    monkeypatch.setattr(v2config, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(v2config, "COMPANY_EVERY", 10**6)
+    monkeypatch.setattr(v2config, "OTHER_MAX_PAGES", 5)
+    abroad = {p.url: p for p in (_india_post(f"abroad{i}", ["us", "uk"][i % 2], days_ago=5) for i in range(20))}
+    known = {p.url: p for p in (_india_post(f"known{i}", "in", days_ago=30) for i in range(known_posts))}
+    filler = _india_post("filler", "in", days_ago=40)
+    filler.reactions = 0
+    pages, read = {**abroad, **known}, []
+    for p in pages.values():
+        p.author.followers = 900
+        p.related = [filler]  # (a page without related posts would count as a dead end)
+
+    class _Fetcher:
+        def post(self, url):
+            read.append(canonical_post_url(url))
+            return pages.get(read[-1], filler)
+
+    st = State()
+    st.queue = [[u, discover.K_OTHER, "", 50] for u in abroad] + [[u, discover.K_KNOWN, "", 0] for u in known]
+    st.save()
+    monkeypatch.setattr(discover, "Fetcher", _Fetcher)
+    monkeypatch.setattr(discover, "topic_post_urls", lambda *a, **k: [])
+    monkeypatch.setattr(discover, "load_seed_file", lambda: [])
+    assert discover.run(target=5, max_pages=20, use_sheet=False, use_search=False) == 0
+    assert len(read) == 20 and all(u in abroad for u in read[:5])
+    n_abroad = sum(u in abroad for u in read)
+    if known_posts == 30:
+        assert n_abroad == 5
+    else:
+        assert set(known) <= set(read[5:9]) and n_abroad >= 16  # nothing else left: back to them
+    assert set(abroad) - set(read) <= {q[0] for q in State.load().queue}  # set aside, not lost
+
+
+@pytest.mark.parametrize("recovers", [False, True])
+def test_recheck_tries_a_new_session_when_pages_are_stripped(india, monkeypatch, recovers):
+    # 29 Dec 2026: two India runs re-checked 2 and 6 of 150 creators; verify had just read good pages.
+    import recheck
+
+    tab, sessions = _QualTab(10), []
+    for r in tab._rows:
+        r["Total Posts"] = "100"
+
+    class _Fetcher:
+        def __init__(self):
+            sessions.append(self)
+
+        def post(self, url):
+            p = _page("in", 20_000)
+            p.total_posts = 100 if recovers and len(sessions) > 1 else None
+            return p
+
+    monkeypatch.setattr(recheck, "Sheet", lambda: type("S", (), {"qualified": lambda self: tab})())
+    monkeypatch.setattr(recheck, "Fetcher", _Fetcher)
+    monkeypatch.setattr(recheck.config, "RECHECK_MAX_GIVE_UPS", 3)
+    assert recheck.run(10) == (0 if recovers else 1)
+    assert len(sessions) == 2
+    judged = [r for r, v in tab.written.items() if "Status" in v]
+    assert judged == (list(range(5, 12)) if recovers else [])
+    assert len(tab.written) == (10 if recovers else 6)

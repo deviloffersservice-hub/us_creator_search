@@ -53,6 +53,7 @@ def run(limit: int) -> int:
     tally: dict[str, int] = {}
     blocked = False
     gave_up = 0
+    new_session = False
     held: list[tuple[int, str, dict, str]] = []  # a run of "moved" rows, written once it looks real
     held_countries: set[str] = set()
 
@@ -83,6 +84,12 @@ def run(limit: int) -> int:
             gave_up += 1
             qual.set(row["_row"], {"Last Checked (IST)": fmt_time(checked_at), "Notes": f"{why}; not checked"})
             log.warning("[%d/%d] %s: %s; status stays", i, len(rows), row.get("Name"), why)
+            if gave_up >= config.RECHECK_MAX_GIVE_UPS and why.startswith("page showed") and not new_session:
+                # Stripped pages come per session (29 Dec 2026: two India runs re-checked 2 and 6 of 150
+                # creators, right after verify read 450 good pages), so try one new session first.
+                log.warning("%d pages did not load or were stripped; starting a new session", gave_up)
+                fetcher, new_session, gave_up = Fetcher(), True, 0
+                continue
             if gave_up >= config.RECHECK_MAX_GIVE_UPS:
                 log.error("LinkedIn is throttling (%d pages did not load or were stripped); %d creators left for the next run",
                           gave_up, len(rows) - i)

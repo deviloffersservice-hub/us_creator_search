@@ -70,6 +70,7 @@ class Lane:
         self.found = 0
         self.heap: list[tuple] = []
         self.entry: dict[str, tuple] = {}  # url -> (rank, kind, depth, reactions, aid, niche)
+        self.parked: dict[str, tuple] = {}  # abroad/company posts set aside (see OTHER_MAX_PAGES), like entry
         self._n = 0
         self.companies: list[str] = []  # company pages still to read for this lane
 
@@ -98,7 +99,8 @@ class Lane:
         heapq.heappush(self.heap, (r, -reactions, -aid, self._n, url))
         return True
 
-    def pop(self, visited: set[str]) -> tuple[str, int, int, int] | None:
+    def pop(self, visited: set[str], park_other: bool = False) -> tuple[str, int, int, int] | None:
+        """The best post to fetch. park_other: set posts from abroad and companies aside instead."""
         while self.heap:
             r, *_, url = heapq.heappop(self.heap)
             entry = self.entry.get(url)
@@ -107,8 +109,16 @@ class Lane:
             del self.entry[url]
             if url in visited:
                 continue
+            if park_other and entry[1] == K_OTHER:
+                self.parked[url] = entry
+                continue
             return url, entry[1], entry[2], entry[3]
         return None
+
+    def unpark(self):
+        for url, (_, kind, depth, reactions, _, niche) in self.parked.items():
+            self.push(url, kind, depth, reactions, niche)
+        self.parked.clear()
 
     def best_rank(self) -> int | None:
         while self.heap:
@@ -129,7 +139,7 @@ class Lane:
 
     def leftovers(self) -> list[tuple]:
         """(sort key..., url, kind, niche, reactions), best first."""
-        return sorted((e[0], -e[3], -e[4], url, e[1], e[5], e[3]) for url, e in self.entry.items())
+        return sorted((e[0], -e[3], -e[4], url, e[1], e[5], e[3]) for url, e in {**self.parked, **self.entry}.items())
 
 
 def tag(texts: list[str], url: str = "") -> str:
@@ -360,6 +370,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     card_ages = Counter()  # new in-market people on related-post cards, by the age of the post shown
     by_age: dict[str, Counter] = defaultdict(Counter)  # new-person pages: post age -> outcome
     turn = 0
+    other_pages, other_max = 0, config.OTHER_MAX_PAGES
     odd: list[tuple] = []  # the current run of out-of-market people: (post, slug, subdomain, memory before)
     wrong_market = False  # LinkedIn showed everyone on another subdomain (see WRONG_MARKET_STREAK)
 
@@ -376,20 +387,23 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             newest[slug] = (published, url)
 
     def next_page():
-        nonlocal turn
+        nonlocal turn, other_max
         order = list(lanes.values())
         for i in range(len(order)):
             lane = order[(turn + i) % len(order)]
             if lane.has_work() and (item := lane.pop(visited)):
                 turn = (turn + i + 1) % len(order)
                 return (lane, *item)
-        while general.entry or any(lane.entry for lane in lanes.values()):
-            if (item := general.pop(visited)):
+        while general.entry or general.parked or any(lane.entry for lane in lanes.values()):
+            if (item := general.pop(visited, park_other=other_pages >= other_max)):
                 return (general, *item)
             for lane in lanes.values():
                 for *_, url, kind, niche, reactions in lane.leftovers():
                     general.push(url, kind, reactions=reactions, niche=niche)
                 lane.entry.clear()
+            if not general.entry and general.parked:  # nothing else left: read them after all
+                other_max = float("inf")
+                general.unpark()
         return None
 
     while len(found) < target and pages < max_pages:
@@ -454,6 +468,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             break
         pages += 1
         lane.used += 1
+        other_pages += kind == K_OTHER
         if pages % 50 == 0:
             log.info("progress: %d pages, %d found, %d new in-market people seen in related posts, %d already known",
                      pages, len(found), candidate_cards, skipped_known)
