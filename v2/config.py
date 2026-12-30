@@ -53,8 +53,9 @@ READ_POST_DAYS = _int("V2_READ_POST_DAYS", 3)
 # Fresh posts by people abroad and companies outrank older posts of known creators, and each one leads to
 # more of its kind. On 28-29 Dec 2026 they filled up to 940 of an India run's 1,000 pages (0-4 creators
 # found) while tens of thousands of known creators' posts waited. After this many such pages in a run,
-# the rest wait until nothing else is left.
-OTHER_MAX_PAGES = _int("V2_OTHER_MAX_PAGES", 300)
+# the rest wait until nothing else is left. (300 at first; on 29 Dec 2026 stretches of such pages still
+# took a third of the pages and gave 15 of 308 creators, a tenth of what the other pages gave.)
+OTHER_MAX_PAGES = _int("V2_OTHER_MAX_PAGES", 50)
 SNAPSHOT_MINUTES = _int("V2_SNAPSHOT_MINUTES", 60)  # verify reuses page data this fresh
 
 # Watching: check often while new (prolific people post daily), then every few hours.
