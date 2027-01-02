@@ -369,6 +369,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
     card_checks = Counter()
     card_ages = Counter()  # new in-market people on related-post cards, by the age of the post shown
     by_age: dict[str, Counter] = defaultdict(Counter)  # new-person pages: post age -> outcome
+    led_to: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # kind + outcome of a page -> [pages, new people queued]
     turn = 0
     other_pages, other_max = 0, config.OTHER_MAX_PAGES
     odd: list[tuple] = []  # the current run of out-of-market people: (post, slug, subdomain, memory before)
@@ -521,6 +522,7 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             st.read[url] = int(time.time())
 
         follow = lane if lane.niche and depth < config.LANE_DEPTH else general
+        queued_new = 0  # posts by new people this page put in the queue
         for r in page.related:
             ra = r.author
             related_cards += 1
@@ -547,11 +549,15 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
                 rkind = K_OTHER
                 if ra.kind == "company" and ra.in_market:
                     (lane if lane.niche else general).add_company(ra.slug, st.companies_done, time.time())
-            follow.push(r.url, rkind, depth + 1 if follow is lane else 0, r.reactions,
-                        niche=lane.niche or tag([r.text], r.url), likely=likely)
+            pushed = follow.push(r.url, rkind, depth + 1 if follow is lane else 0, r.reactions,
+                                 niche=lane.niche or tag([r.text], r.url), likely=likely)
+            queued_new += pushed and rkind == K_CANDIDATE
 
         def outcome(what: str):
             outcomes[KIND_NAMES[kind]][what] += 1
+            tally = led_to[f"{KIND_NAMES[kind]}, {what}"]
+            tally[0] += 1
+            tally[1] += queued_new
             if kind == K_CANDIDATE:
                 by_reactions[reaction_bucket(reactions)][what] += 1
                 by_age[age_bucket(page.published, now)][what] += 1
@@ -623,6 +629,9 @@ def run(target: int, max_pages: int, use_sheet: bool, use_search: bool, min_gap_
             log.info("  new-person posts with %-6s reactions %4d: %s", bucket, sum(c.values()), dict(c.most_common()))
     for bucket, c in sorted(by_age.items()):
         log.info("  new-person posts %-10s old %4d: %s", bucket, sum(c.values()), dict(c.most_common()))
+    # Shows whether pages spent on more posts of the same person ("seen this run") still lead to new people.
+    for name, (n, new) in sorted(led_to.items(), key=lambda kv: -kv[1][0])[:8]:
+        log.info("  new people's posts queued from %-38s %4d pages gave %4d", name, n, new)
     log.info("new people on related-post cards, by the age of the post shown: %s", dict(card_ages.most_common()))
     log.info("related post cards: %d, %d of them show a follower count; %d people rejected from the card alone; "
              "card vs page follower counts: %s", related_cards, related_with_followers, card_rejected, dict(card_checks))

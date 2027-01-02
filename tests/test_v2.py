@@ -1,4 +1,5 @@
 """Offline tests for the v2 experiment (no network, no sheets)."""
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -133,7 +134,7 @@ def test_company_queue_skips_recently_read():
     assert lane.companies == ["ironclad"]
 
 
-def test_discover_run_offline_reports_outcomes(tmp_path, monkeypatch):
+def test_discover_run_offline_reports_outcomes(tmp_path, monkeypatch, caplog):
     """A tiny fake LinkedIn: one start post whose related posts lead to a creator, a small account
     and a non-US account. Discovery should add only the creator and count why the others failed.
     The small account's card shows its follower count, so it is judged without fetching its post."""
@@ -167,7 +168,9 @@ def test_discover_run_offline_reports_outcomes(tmp_path, monkeypatch):
     monkeypatch.setattr(discover, "company_page", lambda *a, **k: ([], []))
     monkeypatch.setattr(discover, "load_seed_file", lambda: [])
     monkeypatch.setattr(config, "COMPANY_EVERY", 10**6)
+    caplog.set_level("INFO")
     assert discover.run(target=5, max_pages=10, use_sheet=False, use_search=False) == 0
+    assert re.search(r"queued from start post, big +1 pages gave +2\n", caplog.text)  # creator and tiny2
     st = State.load()
     assert st.seen["creator"][0] == "added" and st.seen["tiny"][0] == "small"
     assert st.current["found"] == 1
